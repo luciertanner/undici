@@ -2524,3 +2524,39 @@ test('Should handle a 1xx response before the final response', async t => {
   t.equal(response.status, 200)
   t.equal(await response.text(), 'ok')
 })
+
+for (const [family, host, literal] of [[4, '127.0.0.1', '127.0.0.1'], [6, '::1', '[::1]']]) {
+  test(`Should not look up IPv${family} literal origins`, async t => {
+    const server = createServer((req, res) => res.end('ok'))
+    server.listen(0, host)
+
+    try {
+      await once(server, 'listening')
+    } catch (err) {
+      if (family === 6) {
+        return t.skip('IPv6 loopback is not available')
+      }
+      throw err
+    }
+
+    t = tspl(t, { plan: 2 })
+
+    const dispatcher = new Agent().compose(dns({
+      lookup (origin, opts, cb) {
+        t.fail(`unexpected lookup for ${origin.hostname}`)
+        cb(new Error('unexpected lookup'))
+      }
+    }))
+
+    after(async () => {
+      await dispatcher.close()
+      server.close()
+      await once(server, 'close')
+    })
+
+    const response = await request(`http://${literal}:${server.address().port}/`, { dispatcher })
+
+    t.equal(response.statusCode, 200)
+    t.equal(await response.body.text(), 'ok')
+  })
+}
